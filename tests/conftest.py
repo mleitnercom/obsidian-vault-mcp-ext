@@ -10,6 +10,16 @@ throwaway FastMCP instance. test_audit_declarations.py checks that path itself.
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def private_semantic_cache(tmp_path, monkeypatch):
+    """Every test gets its own semantic cache directory, where it would lie by default if
+    tmp_path were the vault. A reindex takes a lock and writes generations there; without
+    this a test on the default path would do that in the vault of whoever runs the suite."""
+    from obsidian_vault_mcp_ext.semantic import _config
+
+    monkeypatch.setattr(_config, "_SEMANTIC_CACHE_PATH_OVERRIDE", str(tmp_path / ".obsidian-vault-mcp"))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def extensions_declared():
     try:

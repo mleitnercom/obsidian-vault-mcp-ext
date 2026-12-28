@@ -27,8 +27,9 @@ class SemanticExtension(Extension):
 
     Fail-soft: with the ``[semantic]`` extra (faiss/numpy/fastembed) not installed,
     or the index not yet built, the tools return ``{"error": ...}`` instead of
-    crashing. The engine is built lazily on first use; if the host exposes a
-    frontmatter change listener, incremental reindex is wired opportunistically.
+    crashing. The engine is built lazily on first use. Reindexing inside the server, by
+    the tool or by the host's change listener, is opt-in (VAULT_SEMANTIC_ALLOW_MCP_REINDEX,
+    VAULT_SEMANTIC_AUTO_REINDEX).
     """
 
     def __init__(self) -> None:
@@ -64,14 +65,17 @@ class SemanticExtension(Extension):
             name="vault_reindex",
             description=(
                 "Rebuild the semantic-search cache (FAISS + BM25) from the current "
-                "vault contents. Pass full=false for an incremental refresh. Requires "
-                "the [semantic] extra; returns an error payload when it is unavailable."
+                "vault contents. Pass full=false for an incremental refresh. Switched off "
+                "unless the operator allows it; then it returns an error payload saying so."
             ),
             annotations=_REINDEX,
         )(audited("vault_reindex", tools.vault_reindex))
 
     def after_indexes_start(self, frontmatter_index) -> None:
-        """Attach an incremental reindex listener when the host exposes one.
+        """Attach an incremental reindex listener if VAULT_SEMANTIC_AUTO_REINDEX is on.
+
+        Off by default: every burst of changes writes and verifies a whole new generation
+        inside the server process.
 
         The host's listener signature is ``callback(abs_path: str, exists: bool)``;
         this adapts it to the engine's ``handle_vault_change(rel_path, action)`` by
@@ -81,14 +85,16 @@ class SemanticExtension(Extension):
         unless and until a search/reindex actually runs. The listener only queues
         debounced updates, which the engine ignores while disabled/unavailable.
         """
+        from . import _config as config
+
+        if not (config.SEMANTIC_SEARCH_ENABLED and config.SEMANTIC_AUTO_REINDEX):
+            return
         add_listener = getattr(frontmatter_index, "add_change_listener", None)
         if not callable(add_listener):
             return
 
         def _on_change(abs_path: str, exists: bool) -> None:
             try:
-                from . import _config as config
-
                 rel_path = Path(abs_path).resolve().relative_to(Path(config.VAULT_PATH).resolve()).as_posix()
                 action = "modify" if exists else "delete"
                 engine = self._get_engine()

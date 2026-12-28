@@ -49,14 +49,14 @@ Semantic search is **off by default**. Two things must be true to get results:
    "Semantic search is disabled").
 2. A built cache on disk — or `VAULT_SEMANTIC_BUILD_ON_DEMAND=1` so the engine
    builds one on first use. Without either, search returns
-   "Semantic cache is not initialized. Run vault_reindex(full=true) ...".
+   "Semantic cache is not initialized ...".
 
 Typical first-time setup:
 
 ```bash
 export VAULT_SEMANTIC_SEARCH_ENABLED=1
 # build the index once
-python -c "from obsidian_vault_mcp_ext.semantic import tools; ..."   # or call vault_reindex(full=True) via MCP
+vault-mcp-ext-semantic reindex --mode full
 ```
 
 ## Environment variables
@@ -68,7 +68,10 @@ All read at import time from the `VAULT_SEMANTIC_*` namespace.
 | `VAULT_SEMANTIC_SEARCH_ENABLED` | bool | `false` | Master switch. Tools fail soft until set. |
 | `VAULT_SEMANTIC_EMBED_BACKEND` | `auto` \| `fastembed` \| `sentence` | `fastembed` | Embedding backend selection. `fastembed` is the supported/tested path. |
 | `VAULT_SEMANTIC_EMBED_MODEL` | string | `BAAI/bge-small-en-v1.5` | Embedding model name passed to the backend. |
-| `VAULT_SEMANTIC_BUILD_ON_DEMAND` | bool | `false` | If true, build a full index on first use when no cache exists. If false, a missing cache stays unavailable until `vault_reindex` runs. |
+| `VAULT_SEMANTIC_BUILD_ON_DEMAND` | bool | `false` | If true, build a full index on first use when no cache exists. If false, a missing cache stays unavailable until a reindex has run and the server has been restarted. |
+| `VAULT_SEMANTIC_AUTO_REINDEX` | bool | `false` | Reindex changed notes from inside the server. Every burst of changes writes and verifies a whole generation. |
+| `VAULT_SEMANTIC_ALLOW_MCP_REINDEX` | bool | `false` | Allow the `vault_reindex` tool (incremental). |
+| `VAULT_SEMANTIC_ALLOW_MCP_FULL_REINDEX` | bool | `false` | In addition, allow `vault_reindex(full=true)`. |
 | `VAULT_SEMANTIC_CHUNK_SIZE` | int | `900` | Target characters per chunk. |
 | `VAULT_SEMANTIC_CHUNK_OVERLAP` | int | `150` | Character overlap between adjacent chunks. |
 | `VAULT_SEMANTIC_EMBED_BATCH_SIZE` | int | `64` | Chunks embedded per batch during index build. |
@@ -83,17 +86,46 @@ vault in tests gets an isolated cache under the temp vault.
 ## Cache location and contents
 
 By default the cache is `<VAULT_PATH>/.obsidian-vault-mcp/`, overridable with
-`VAULT_SEMANTIC_CACHE_PATH`. It holds four files:
+`VAULT_SEMANTIC_CACHE_PATH`. Since 0.8.0 it is written as complete generations:
 
-- `faiss.index` — the FAISS inner-product vector index.
-- `chunks.json` — chunk records (path, title, section, tags, text, tokens, hash).
-- `manifest.json` — `rel_path -> SHA-256` of source content, for change detection.
-- `path_index.json` — `rel_path -> [chunk ids]`, so a file's chunks can be
-  removed/replaced incrementally.
+```
+<cache>/
+  CURRENT                         id of the generation readers use
+  generations/<id>/               generation.json (the seal), faiss.index, chunks.jsonl,
+                                  path_index.json, manifest.json
+  generations/.staging-<id>/      being written; never read
+  .writer.lock                    one writer at a time, across processes
+```
 
-All four must be present for the engine to load an existing cache; otherwise it
-either builds on demand (if enabled) or reports the cache uninitialized. A corrupt
-or unreadable cache triggers an automatic full rebuild.
+- A writer builds the whole generation in a staging directory, writes the seal last, reads
+  the result back as a reader would, and only then replaces `CURRENT`. A writer killed at
+  any point leaves the previous generation in place; the next writer removes what it left.
+  Until 0.7.0 the files were written one after the other under fixed names, and a run
+  killed in between left vectors and chunks of different runs.
+- The seal records the embedder, dimension, counts, the SHA-256 of every file and of the
+  ordered chunk ids. A generation that fails any check is refused; the server then serves
+  the previous one and logs why, or switches semantic search off with the reason. It never
+  builds an index on its own, unless `VAULT_SEMANTIC_BUILD_ON_DEMAND` is set and there is
+  no cache at all.
+- Kept: `CURRENT` and its parent. A generation a reader is loading is not removed (the locks
+  need `fcntl`, so not on Windows).
+- Every readable note is in the manifest, an empty one included, so an unchanged empty note
+  is not a change. A note that is not valid UTF-8 is neither indexed nor reported changed.
+- `vault-mcp-ext-semantic verify` checks the generation `CURRENT` names (`--shallow`: sizes
+  and structure only) and exits 1 if it fails. The host's `/health` has no field for this
+  package, so monitoring should use this command.
+
+The format is the one of the fork (`mleitnercom/obsidian-web-mcp`, 0.19.0 and later):
+`generations.py` is the same file in both. A cache written by one is served and updated by
+the other, without embedding the vault again, as long as the embedding model is the same.
+
+**Upgrading from 0.7 or earlier.** The flat files (`faiss.index`, `chunks.json`,
+`manifest.json`, `path_index.json`, `index_meta.json`) are served as they are until the
+first `vault-mcp-ext-semantic reindex`, which writes them out as the first generation. A
+flat cache has no seal, so before its vectors are served or reused, 32 evenly spread chunks
+are embedded again and must match; a cache whose rows are shifted against its chunks fails
+that and is rebuilt. The flat files are never changed. Remove them once you no longer need
+to go back.
 
 ## Indexing model
 
@@ -103,17 +135,25 @@ non-indexable paths (excluded dirs `.obsidian`, `.trash`, `.git`, `.DS_Store`,
 via the host's `resolve_vault_path`). Each file is split: frontmatter is parsed
 off, the body is divided on top-level `#` headings, and long sections are split
 into overlapping character windows (`CHUNK_SIZE` / `CHUNK_OVERLAP`). Each chunk
-carries the note title, section heading, tags and a tokenized form for BM25.
+carries the note title, section heading and tags; the words for BM25 are derived from them.
 
 `vault_reindex(full=False)` does an incremental refresh: it loads the existing
 cache, detects changed/new/deleted files by comparing content hashes against the
 manifest (or uses an explicit path list), removes stale chunks, re-chunks updated
-files, then rebuilds the BM25 and FAISS structures and persists. If no cache
-exists yet, an incremental call is promoted to a full rebuild.
+files, and writes a new generation; vectors of unchanged notes are copied from the previous
+one. Without changes it writes nothing. If there is no valid cache, the
+`vault-mcp-ext-semantic` command promotes an incremental run to a full rebuild; inside the
+server the call returns an error instead.
+
+The normal writer is `vault-mcp-ext-semantic reindex`, run from a timer. It loads neither
+the FAISS index nor BM25 and waits up to `--lock-timeout` seconds (default 3600) for
+another writer. A running server keeps the generation it has loaded: restart it after the
+job.
 
 ### Incremental reindex via the host index listener
 
-If the host frontmatter index exposes `add_change_listener`, the extension
+Off by default; switched on with `VAULT_SEMANTIC_AUTO_REINDEX=1` (until 0.7.0 it was always
+on). If the host frontmatter index exposes `add_change_listener`, the extension then
 attaches one in `after_indexes_start`. The host calls back with
 `(abs_path, exists)`; the extension maps that to a vault-relative path and a
 `modify`/`delete` action and queues it on the engine. Queued changes are

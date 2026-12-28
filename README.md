@@ -80,8 +80,8 @@ verified on Python 3.12 with the `[semantic]` extra installed).
   `vault_reindex`) with a persistent FAISS cache. Heavy deps (`faiss-cpu`, `fastembed`,
   `numpy`, `rank-bm25`) are an optional extra and lazy-imported, so the package loads
   without them and the search tools fail soft until
-  `pip install obsidian-vault-mcp-ext[semantic]`. Reindexes incrementally via the host's
-  index change listener. See [docs/semantic.md](docs/semantic.md).
+  `pip install obsidian-vault-mcp-ext[semantic]`. Reindexed by a command
+  from a timer; reindexing inside the server is opt-in. See [docs/semantic.md](docs/semantic.md).
 
 - **RecurringExtension** — materializes `recurring-template` notes into concrete task
   instances (`recurring_materialize`); strictly idempotent via an on-disk scan of the
@@ -166,8 +166,9 @@ against both host states. Legitimate in-vault hardlinks are unsupported as a con
 ### Command line
 
 - `vault-mcp-ext` - the server with all nine extensions.
-- `vault-mcp-ext-semantic reindex --mode full|incremental` and `status` - the nightly
-  semantic rebuild for a systemd timer; exits non-zero when nothing was rebuilt.
+- `vault-mcp-ext-semantic reindex --mode full|incremental`, `status` and `verify` - the
+  nightly semantic rebuild for a systemd timer, and an integrity check of its result; exits
+  non-zero when the rebuild or the check failed.
 - `vault-mcp-ext-recurring run` - one recurring materialization, as an alternative to the
   in-process scheduler (`VAULT_RECURRING_INTERVAL`).
 
@@ -195,6 +196,9 @@ Booleans accept `1/true/yes/on`. `VAULT_PATH` comes from the host server config.
 | `VAULT_SEMANTIC_EMBED_BACKEND` | `fastembed` | `auto` \| `fastembed` \| `sentence` (`fastembed` is the supported path). |
 | `VAULT_SEMANTIC_EMBED_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model name. |
 | `VAULT_SEMANTIC_BUILD_ON_DEMAND` | `false` | Build a full index on first use when no cache exists. |
+| `VAULT_SEMANTIC_AUTO_REINDEX` | `false` | Reindex changed notes from inside the server. |
+| `VAULT_SEMANTIC_ALLOW_MCP_REINDEX` | `false` | Allow the `vault_reindex` tool (incremental). |
+| `VAULT_SEMANTIC_ALLOW_MCP_FULL_REINDEX` | `false` | In addition, allow `vault_reindex(full=true)`. |
 | `VAULT_SEMANTIC_CHUNK_SIZE` | `900` | Target characters per chunk. |
 | `VAULT_SEMANTIC_CHUNK_OVERLAP` | `150` | Character overlap between chunks. |
 | `VAULT_SEMANTIC_EMBED_BATCH_SIZE` | `64` | Chunks embedded per batch. |

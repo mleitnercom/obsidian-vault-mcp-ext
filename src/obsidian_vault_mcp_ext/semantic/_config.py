@@ -45,6 +45,11 @@ SEMANTIC_EMBED_MODEL = os.environ.get("VAULT_SEMANTIC_EMBED_MODEL", "BAAI/bge-sm
 
 # Index build/refresh behavior.
 SEMANTIC_BUILD_ON_DEMAND = _env_bool("VAULT_SEMANTIC_BUILD_ON_DEMAND", False)
+# Writers inside the server process, all off: every run writes and verifies a whole
+# generation. The nightly `vault-mcp-ext-semantic reindex` is the normal writer.
+SEMANTIC_AUTO_REINDEX = _env_bool("VAULT_SEMANTIC_AUTO_REINDEX", False)
+SEMANTIC_ALLOW_MCP_REINDEX = _env_bool("VAULT_SEMANTIC_ALLOW_MCP_REINDEX", False)
+SEMANTIC_ALLOW_MCP_FULL_REINDEX = _env_bool("VAULT_SEMANTIC_ALLOW_MCP_FULL_REINDEX", False)
 SEMANTIC_CHUNK_SIZE = _env_int("VAULT_SEMANTIC_CHUNK_SIZE", 900)
 SEMANTIC_CHUNK_OVERLAP = _env_int("VAULT_SEMANTIC_CHUNK_OVERLAP", 150)
 SEMANTIC_EMBED_BATCH_SIZE = _env_int("VAULT_SEMANTIC_EMBED_BATCH_SIZE", 64)
