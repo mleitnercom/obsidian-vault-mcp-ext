@@ -49,6 +49,8 @@ def vault(tmp_path, monkeypatch):
     monkeypatch.setattr(host_config, "VAULT_PATH", v)
     monkeypatch.setattr(_config, "SEMANTIC_SEARCH_ENABLED", True)
     monkeypatch.setattr(_config, "SEMANTIC_BUILD_ON_DEMAND", True)
+    monkeypatch.setattr(_config, "SEMANTIC_ALLOW_MCP_REINDEX", True)
+    monkeypatch.setattr(_config, "SEMANTIC_ALLOW_MCP_FULL_REINDEX", True)
     # Reset any engine injected by a prior test so each test starts clean.
     semantic_tools.set_engine(None)
     return v

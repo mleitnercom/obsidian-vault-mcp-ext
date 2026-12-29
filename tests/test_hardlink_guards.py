@@ -81,16 +81,17 @@ class TestSemantic:
         engine = SemanticSearchEngine()
         chunked = []
         monkeypatch.setattr(
-            "obsidian_vault_mcp_ext.semantic.engine.chunk_markdown_file",
-            lambda path: chunked.append(path.name) or [],
+            "obsidian_vault_mcp_ext.semantic.engine.chunk_markdown_text",
+            lambda rel_path, content, source_hash: chunked.append(rel_path) or [],
         )
-        monkeypatch.setattr(engine, "_rebuild_indices_unlocked", lambda: None)
-        monkeypatch.setattr(engine, "_persist_unlocked", lambda: None)
+        committed = []
+        monkeypatch.setattr(engine, "_commit_unlocked", lambda chunks, index, manifest, plan: committed.append(set(manifest)) or 0)
 
         engine._incremental_reindex_unlocked({"kopie.md": "modify", "verlinkt.md": "modify"})
 
         assert "kopie.md" in chunked, "negative control failed: the copy was not chunked"
         assert "verlinkt.md" not in chunked
+        assert committed == [{"kopie.md"}]
 
 
 def _semantic_deps_available() -> bool:
@@ -110,6 +111,8 @@ def test_semantic_search_finds_the_copy_but_never_the_link(copy_and_link, monkey
     """End to end through the registered tools, with a real index."""
     monkeypatch.setattr(semantic_config, "SEMANTIC_SEARCH_ENABLED", True)
     monkeypatch.setattr(semantic_config, "SEMANTIC_BUILD_ON_DEMAND", True)
+    monkeypatch.setattr(semantic_config, "SEMANTIC_ALLOW_MCP_REINDEX", True)
+    monkeypatch.setattr(semantic_config, "SEMANTIC_ALLOW_MCP_FULL_REINDEX", True)
     semantic_tools.set_engine(None)
     try:
         SemanticExtension().register_tools(FastMCP("test"))
