@@ -131,7 +131,7 @@ verified on Python 3.12 with the `[semantic]` extra installed).
   `vault_edit`, so every upstream protection applies) and `vault_tree`. Same result fields
   as the fork.
 
-- **ForkSemanticsExtension** - replaces two host tools with the fork's version of the same
+- **ForkSemanticsExtension** - replaces three host tools with the fork's version of the same
   name, because a call written for the fork is answered differently by the host without an
   error. `vault_search_frontmatter` gets `filters`, `offset`, `fields`, `total_matches` and the
   match types `lte`, `gte`, `lt`, `gt`, `in`, `list_contains`, `list_any`, `list_all` (the host
@@ -139,6 +139,10 @@ verified on Python 3.12 with the `[semantic]` extra installed).
   adds the text on a new line and nothing else, and creates a missing file only with
   `create_if_missing` (the host inserts a blank line, which breaks a CSV, and always creates).
   The host's `separator` and `create_dirs` arguments are gone while it is loaded.
+  `vault_batch_frontmatter_update` sets the given fields and keeps the other fields, comments,
+  key order and the body; the host rewrites the note, which sorts the fields, drops comments
+  and turns values such as `12:30` or `01234` into numbers (upstream PR #130 proposes a fix).
+  A note that already has the values is not written and comes back with `unchanged`.
 
 - **FreshIndexExtension** - a note is findable with `vault_search_frontmatter` as soon as the
   tool that wrote it returns, instead of about five seconds later. It listens to the host's

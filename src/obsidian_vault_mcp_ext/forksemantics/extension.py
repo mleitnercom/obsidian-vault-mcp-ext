@@ -1,4 +1,4 @@
-"""ForkSemanticsExtension: replaces two host tools with the fork's version of them."""
+"""ForkSemanticsExtension: replaces three host tools with the fork's version of them."""
 
 from typing import Annotated
 
@@ -7,6 +7,7 @@ from pydantic import Field
 
 from obsidian_vault_mcp.audit import run_audited
 from obsidian_vault_mcp.extensions import Extension
+from obsidian_vault_mcp.models import VaultBatchFrontmatterUpdateInput
 
 from . import _config as config
 from . import tools
@@ -50,9 +51,20 @@ def vault_append(path: str, content: str, create_if_missing: bool = False) -> st
     return run_audited("vault_append", lambda: tools.vault_append(**inp.model_dump()), path=inp.path)
 
 
+def vault_batch_frontmatter_update(updates: list[dict]) -> str:
+    """Set frontmatter fields on several notes."""
+    inp = VaultBatchFrontmatterUpdateInput(updates=updates)
+    return run_audited(
+        "vault_batch_frontmatter_update",
+        lambda: tools.vault_batch_frontmatter_update(inp.updates),
+        paths=[update["path"] for update in inp.updates],
+    )
+
+
 class ForkSemanticsExtension(Extension):
-    """vault_search_frontmatter and vault_append as the fork answered them, in place of the
-    host's tools of the same names; see forksemantics/tools.py for what differs."""
+    """vault_search_frontmatter, vault_append and vault_batch_frontmatter_update as the fork
+    answered them, in place of the host's tools of the same names; see forksemantics/tools.py
+    for what differs."""
 
     def register_tools(self, mcp) -> None:
         _replace(
@@ -73,6 +85,16 @@ class ForkSemanticsExtension(Extension):
                 "leading blank line yourself if you want one. A missing file is an error unless create_if_missing=true."
             ),
             annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+        )
+        _replace(
+            mcp,
+            vault_batch_frontmatter_update,
+            description=(
+                "Set YAML frontmatter fields on several notes, each update {path, fields}. Other fields, comments, "
+                "key order and the body stay as they are. A note that already has the values is not written and "
+                "comes back with unchanged=true; one whose frontmatter cannot be read is refused."
+            ),
+            annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         )
 
 

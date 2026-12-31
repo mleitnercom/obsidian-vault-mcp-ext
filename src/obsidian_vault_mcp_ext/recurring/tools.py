@@ -13,7 +13,8 @@ Port adaptations vs the fork's tools/recurring.py
 - ``from .. import config`` -> ``from . import _config as config``.
 - ``vault_json_dumps`` -> ``from obsidian_vault_mcp.serialization import dumps``.
 - ``frontmatter_io`` (fork ruamel module) -> the ``frontmatter`` library via
-  ``helpers.parse_frontmatter`` / ``helpers.dump_frontmatter``.
+  ``helpers.parse_frontmatter`` / ``helpers.dump_frontmatter`` for instances;
+  a template's ``last_run`` is set with ``_frontmatter.set_fields``.
 - ``is_vault_path_allowed`` (fork-only) -> dropped; ``resolve_vault_path`` already
   fails closed on path escapes, and ``EXCLUDED_DIRS`` are skipped while walking.
 - ``hooks.fire_post_write`` -> dropped (host-core internal; not part of the tool
@@ -37,6 +38,7 @@ from typing import Any
 from obsidian_vault_mcp.serialization import dumps as vault_json_dumps
 from obsidian_vault_mcp.vault import read_file, resolve_vault_path, write_file_atomic
 
+from .._frontmatter import set_fields
 from .._hardlinks import has_extra_hard_links
 from .._mutations import mutation
 from . import _config as config
@@ -499,17 +501,12 @@ def _write_text_verified(rel_path: str, content: str) -> int:
     return size
 
 
-def _update_template_last_run(
-    template_path: str,
-    template_meta: dict[str, Any],
-    template_body: str,
-    last_run: date,
-) -> None:
-    """Update the template's ``last_run`` frontmatter to ``last_run``."""
-    new_meta = dict(template_meta)
-    new_meta["last_run"] = format_iso(last_run)
-    new_content = dump_frontmatter(new_meta, template_body)
-    _write_text_verified(template_path, new_content)
+def _update_template_last_run(template_path: str, last_run: date) -> None:
+    """Set the template's ``last_run`` and leave the rest of the file as it is."""
+    content, _meta = read_file(template_path)
+    new_content = set_fields(content, {"last_run": format_iso(last_run)})
+    if new_content is not None:
+        _write_text_verified(template_path, new_content)
 
 
 # --------------------------------------------------------------------------
@@ -746,9 +743,7 @@ def _process_template(
 
     if not dry_run and last_processed_trigger is not None:
         try:
-            _update_template_last_run(
-                template_path, template_meta, template_body, last_processed_trigger
-            )
+            _update_template_last_run(template_path, last_processed_trigger)
         except Exception as exc:
             errors.append(
                 {

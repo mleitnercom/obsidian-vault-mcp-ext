@@ -362,3 +362,27 @@ def test_multiyear_cadence_biennial(vault):
     r29 = json.loads(recurring.recurring_materialize(template_id="mm", as_of="2029-05-01"))
     assert len(r29["created"]) == 1
     assert "2029" in r29["created"][0]["period"]
+
+
+def test_a_run_changes_only_last_run_in_the_template(vault):
+    """The template is the user's file: it used to come back sorted, without comments and
+    with `12:30` turned into 750."""
+    template = vault / "templates" / "weekly.md"
+    head = (
+        "---\n"
+        "type: recurring-template\n"
+        "id: weekly-review\n"
+        "title: Weekly Review # bleibt\n"
+        "recurrence_anchor_mode: relative\n"
+        "recurrence_interval: 7d\n"
+        "zeit: 12:30\n"
+        "target_folder: tasks\n"
+    )
+    template.write_text(head + "---\n\n    Weekly.\n\n", encoding="utf-8")
+
+    result = json.loads(recurring.recurring_materialize(template_id="weekly-review", as_of="2026-08-01"))
+
+    assert len(result["created"]) == 1 and result["errors"] == [], result
+    assert template.read_text(encoding="utf-8") == head + "last_run: '2026-08-01'\n---\n\n    Weekly.\n\n"
+    created = (vault / result["created"][0]["path"]).read_text(encoding="utf-8")
+    assert created.splitlines()[1].startswith("id: "), "identity first, not sorted by name"

@@ -1,4 +1,4 @@
-"""vault_search_frontmatter and vault_append with the fork's behaviour.
+"""vault_search_frontmatter, vault_append and vault_batch_frontmatter_update as in the fork.
 
 The host has tools of the same names. Clients written against the fork call them with
 arguments the host does not know, and an unknown argument is dropped without an error:
@@ -8,6 +8,9 @@ arguments the host does not know, and an unknown argument is dropped without an 
   again. Seven of the eleven match types are refused.
 - ``vault_append``: the host puts a blank line before the text and creates a missing file.
   A CSV gets empty rows, and a mistyped path becomes a new file instead of an error.
+- ``vault_batch_frontmatter_update``: the host rewrites the whole note, so setting one field
+  sorts the others, drops comments and can change values; see ``_frontmatter.py``. Upstream
+  PR #130 proposes the same fix. Once the host has it, only ``unchanged`` is left here.
 
 Reading, writing, the audit record and the write event stay the host's.
 """
@@ -19,6 +22,7 @@ from obsidian_vault_mcp.serialization import dumps
 from obsidian_vault_mcp.vault import read_file, write_file_atomic
 from obsidian_vault_mcp.write_events import fire_write
 
+from .._frontmatter import set_fields
 from . import _config as config
 from .matching import matches
 
@@ -115,3 +119,26 @@ def vault_append(path: str, content: str, create_if_missing: bool = False) -> st
     except Exception as exc:  # noqa: BLE001
         logger.error("vault_append error for %s: %s", path, exc)
         return dumps({"error": str(exc), "path": path})
+
+
+def vault_batch_frontmatter_update(updates: list[dict]) -> str:
+    """Set frontmatter fields on several notes; each one succeeds or fails on its own."""
+    results = []
+    for update in updates:
+        path = update["path"]
+        try:
+            content, _ = read_file(path)
+            changed = set_fields(content, update["fields"])
+            if changed is None:
+                results.append({"path": path, "updated": False, "unchanged": True})
+                continue
+            write_file_atomic(path, changed, create_dirs=False)
+            results.append({"path": path, "updated": True})
+        except FileNotFoundError:
+            results.append({"path": path, "updated": False, "error": "File not found"})
+        except Exception as exc:  # noqa: BLE001 - one bad note must not stop the others
+            results.append({"path": path, "updated": False, "error": str(exc)})
+    written = [result["path"] for result in results if result["updated"]]
+    if written:
+        fire_write("updated", written)
+    return dumps({"results": results})

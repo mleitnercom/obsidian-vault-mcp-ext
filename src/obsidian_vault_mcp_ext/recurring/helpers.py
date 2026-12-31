@@ -5,9 +5,9 @@ The anchor / interval logic (``parse_interval``, ``compute_relative_period``,
 verbatim from the fork's tools/recurring.py: it is pure, has no vault or
 filesystem dependency, and is unit-testable without time mocking.
 
-Frontmatter (de)serialization is done with the ``frontmatter`` library (PyYAML
-under the hood) instead of the fork's ruamel-based ``frontmatter_io`` module,
-which is a host-core internal not available to extensions. ISO date values are
+New instances are read and written with the ``frontmatter`` library (PyYAML under
+the hood). An existing template is changed with ``_frontmatter.set_fields``, which
+leaves everything but the given field as the user wrote it. ISO date values are
 stored as strings, so the ``(recurrence_template, recurrence_period)`` pair
 round-trips as strings -- exactly what the disk-based idempotency lookup needs.
 """
@@ -264,7 +264,7 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
 def dump_frontmatter(metadata: dict[str, Any], body: str) -> str:
     """Serialize (metadata, body) back to markdown using the frontmatter library."""
     post = frontmatter.Post(body, **metadata)
-    text = frontmatter.dumps(post)
+    text = frontmatter.dumps(post, sort_keys=False)
     if not text.endswith("\n"):
         text += "\n"
     return text

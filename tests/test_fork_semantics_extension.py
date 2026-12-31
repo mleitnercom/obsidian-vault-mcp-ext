@@ -1,4 +1,4 @@
-"""ForkSemanticsExtension: vault_search_frontmatter and vault_append as the fork answered them.
+"""ForkSemanticsExtension: three host tools as the fork answered them.
 
 Called through a FastMCP server that already holds host tools of the same names, the way
 the host registers its own before it loads an extension.
@@ -49,6 +49,7 @@ def mcp():
     server = FastMCP("fork-semantics")
     server.tool(name="vault_append")(host_server.vault_append)
     server.tool(name="vault_search_frontmatter")(host_server.vault_search_frontmatter)
+    server.tool(name="vault_batch_frontmatter_update")(host_server.vault_batch_frontmatter_update)
     ForkSemanticsExtension().register_tools(server)
     return server
 
@@ -69,7 +70,7 @@ def hits(mcp, **arguments):
 def test_the_host_tools_are_replaced_not_joined(mcp):
     tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
 
-    assert len(tools) == 2
+    assert len(tools) == 3
     assert {"filters", "offset", "fields"} <= set(tools["vault_search_frontmatter"].inputSchema["properties"])
     assert set(tools["vault_append"].inputSchema["properties"]) == {"path", "content", "create_if_missing"}
 
@@ -238,3 +239,157 @@ def test_append_is_one_event_and_one_audit_record(vault, mcp, tmp_path, monkeypa
     assert [(r["operation"], r["operation_status"]) for r in records] == [
         ("vault_append", "success"), ("vault_append", "error")], records
     assert records[0]["checksum_before"] != records[0]["checksum_after"]
+
+
+# --- vault_batch_frontmatter_update -------------------------------------------------------
+
+NOTE = """\
+---
+title: "Größe"
+status: next # next, waiting oder done
+time: 12:30
+code: 01234
+publish: yes
+created: 2026-12-01
+tags: [mcp, it]
+leer:
+lang: eine Zeile, die weit über die achtzig Zeichen hinausgeht, bei denen PyYAML sie auf zwei Zeilen umbrechen würde
+---
+
+    eingerückt
+
+letzte Zeile
+
+"""
+
+
+def update(server, path, **fields):
+    return call(server, "vault_batch_frontmatter_update", updates=[{"path": path, "fields": fields}])["results"][0]
+
+
+def test_without_the_extension_the_host_changes_other_fields(vault):
+    """The problem itself: setting the status changes a time, a code and the body."""
+    server = FastMCP("host-only")
+    server.tool(name="vault_batch_frontmatter_update")(host_server.vault_batch_frontmatter_update)
+    (vault / "n.md").write_text(NOTE, encoding="utf-8")
+
+    update(server, "n.md", status="done")
+
+    text = (vault / "n.md").read_text(encoding="utf-8")
+    assert "time: 750" in text and "code: 668" in text and "# next" not in text, (
+        "the host keeps other fields now; this replacement may be obsolete")
+
+
+def test_only_the_given_field_changes(vault, mcp):
+    (vault / "n.md").write_text(NOTE, encoding="utf-8")
+
+    assert update(mcp, "n.md", status="done") == {"path": "n.md", "updated": True}
+
+    assert (vault / "n.md").read_text(encoding="utf-8") == NOTE.replace("status: next #", "status: done #")
+
+
+def test_a_changed_value_keeps_the_quotes_of_the_note(vault, mcp):
+    (vault / "n.md").write_text("---\na: \"x\"\nb: 'x'\nc: x\nd: \"x\"\n---\n", encoding="utf-8")
+
+    update(mcp, "n.md", a='12:30 "y"', b="it's", c="12:30", d=7)
+
+    assert (vault / "n.md").read_text(encoding="utf-8") == (
+        "---\na: \"12:30 \\\"y\\\"\"\nb: 'it''s'\nc: '12:30'\nd: 7\n---\n")
+
+
+def test_new_fields_go_to_the_end_and_a_note_without_fields_gets_a_block(vault, mcp):
+    (vault / "n.md").write_text("---\nz: 1\n---\nText\n", encoding="utf-8")
+    (vault / "ohne.md").write_text("    eingerückt\n", encoding="utf-8")
+
+    update(mcp, "n.md", tags=["x", "y"], area="haus")
+    update(mcp, "ohne.md", status="next")
+
+    assert (vault / "n.md").read_text(encoding="utf-8") == "---\nz: 1\ntags:\n  - x\n  - y\narea: haus\n---\nText\n"
+    assert (vault / "ohne.md").read_text(encoding="utf-8") == "---\nstatus: next\n---\n    eingerückt\n"
+
+
+def test_values_read_back_as_given(vault, mcp):
+    """Including strings a YAML 1.1 reader would take for another type."""
+    (vault / "n.md").write_text("---\na: 1\n---\nText\n", encoding="utf-8")
+    fields = {
+        "time": "12:30", "answer": "yes", "zahl": "007", "leer": "", "nichts": None, "flag": True, "a": True,
+        "link": "[[Notiz|Name]]", "colon": "a: b # c", "zeilen": "eins\n\n  zwei\n", "emoji": "Größe 🎯",
+        "due": "2026-12-31", "lang": "wort " * 60 + "ende", "nested": {"liste": [1, 2.5, "3"], "leer": []},
+    }
+
+    assert update(mcp, "n.md", **fields)["updated"] is True
+
+    assert json.loads(host_server.vault_read("n.md"))["frontmatter"] == fields
+
+
+@pytest.mark.parametrize("fields", [
+    {"status": "next"}, {"created": "2026-12-01"}, {"tags": ["mcp", "it"], "leer": None}, {}])
+def test_a_note_that_already_has_the_values_is_not_written(vault, mcp, monkeypatch, fields):
+    (vault / "n.md").write_text(NOTE, encoding="utf-8")
+    before = (vault / "n.md").stat().st_mtime_ns
+    events = []
+    monkeypatch.setattr(write_events, "_write_listeners", [lambda op, paths: events.append(paths)])
+
+    assert update(mcp, "n.md", **fields) == {"path": "n.md", "updated": False, "unchanged": True}
+
+    assert (vault / "n.md").stat().st_mtime_ns == before
+    assert events == []
+
+
+def test_unchanged_is_about_the_value_not_python_equality(vault, mcp):
+    (vault / "n.md").write_text("---\npriority: 1\n---\n", encoding="utf-8")
+
+    assert update(mcp, "n.md", priority=True)["updated"] is True
+    assert update(mcp, "n.md", neu=None)["updated"] is True
+
+    assert (vault / "n.md").read_text(encoding="utf-8").splitlines()[1:3] == ["priority: true", "neu:"]
+
+
+@pytest.mark.parametrize("note", [
+    "---\n\nText zwischen zwei Linien.\n\n---\n\nMehr Text.\n",
+    "---\n- a\n- b\n---\nText\n",
+    "---\nstatus: next\n\nNie geschlossen.\n",
+    "---\nstatus: [next\n---\nText\n",
+    "---\nstatus: next\nstatus: done\n---\nText\n",
+    "---\ntitle: {{title}}\n---\nText\n",
+], ids=["Text zwischen Linien", "Liste", "offen", "kaputt", "doppelt", "Vorlage"])
+def test_a_note_whose_fields_cannot_be_read_is_left_alone(vault, mcp, note):
+    (vault / "n.md").write_text(note, encoding="utf-8")
+
+    result = update(mcp, "n.md", status="waiting")
+
+    assert result["updated"] is False and result["error"], result
+    assert (vault / "n.md").read_text(encoding="utf-8") == note
+
+
+def test_each_note_of_a_batch_stands_alone_with_one_event(vault, mcp, tmp_path, monkeypatch):
+    log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(host_config, "VAULT_AUDIT_LOG_PATH", str(log))
+    events = []
+    monkeypatch.setattr(write_events, "_write_listeners", [lambda op, paths: events.append((op, paths))])
+    (vault / "scan.pdf").write_bytes(b"%PDF-1.4 \xff")
+    fields = {"status": "done"}
+
+    results = call(mcp, "vault_batch_frontmatter_update", updates=[
+        {"path": path, "fields": fields} for path in ("tasks/a.md", "fehlt.md", "../raus.md", "scan.pdf", "tasks/b.md")
+    ])["results"]
+
+    assert [r["updated"] for r in results] == [True, False, False, False, True]
+    assert all(r.get("error") for r in results[1:4])
+    assert (vault / "scan.pdf").read_bytes() == b"%PDF-1.4 \xff"
+    assert events == [("updated", ["tasks/a.md", "tasks/b.md"])]
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert {r["operation"] for r in records} == {"vault_batch_frontmatter_update"}
+    assert [(r["target_path"], r["operation_status"]) for r in records] == [
+        ("tasks/a.md", "success"), ("fehlt.md", "error"), ("../raus.md", "error"), ("scan.pdf", "error"),
+        ("tasks/b.md", "success")], records
+
+
+@pytest.mark.parametrize("updates", [[], [{"path": "tasks/a.md"}], [{"fields": {"a": 1}}], [{"path": "tasks/a.md", "fields": "x"}]])
+def test_malformed_updates_are_refused_as_by_the_host(vault, mcp, updates):
+    before = (vault / "tasks/a.md").read_bytes()
+
+    with pytest.raises(ToolError):
+        call(mcp, "vault_batch_frontmatter_update", updates=updates)
+
+    assert (vault / "tasks/a.md").read_bytes() == before
