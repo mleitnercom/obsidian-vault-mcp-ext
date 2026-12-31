@@ -177,6 +177,22 @@ against both host states. Legitimate in-vault hardlinks are unsupported as a con
 Every knob is an environment variable, namespaced per extension and read at import time.
 Booleans accept `1/true/yes/on`. `VAULT_PATH` comes from the host server config.
 
+### OAuth
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VAULT_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | _(empty)_ | Lifetime of the access tokens the host issues, `3600` to `31536000` (one year). Empty keeps the host's 24 hours. An invalid value stops the start. |
+
+The host ends an access token after 24 hours and expects the client to use its refresh token.
+claude.ai does not do that reliably
+([228](https://github.com/anthropics/claude-ai-mcp/issues/228),
+[1194](https://github.com/anthropics/claude-ai-mcp/issues/1194)), so a connector has to be signed
+in again every day. A longer lifetime avoids that. The price is that a leaked token stays valid
+as long, until its client is revoked (`vault-mcp-oauth clients revoke <client-id>`). The value
+applies to tokens issued from then on, for every client and grant type. The bundled entry point
+applies it; your own entry point calls `apply_access_token_ttl()` from
+`obsidian_vault_mcp_ext.token_lifetime` before `serve()`.
+
 ### Templates
 
 | Variable | Default | Meaning |

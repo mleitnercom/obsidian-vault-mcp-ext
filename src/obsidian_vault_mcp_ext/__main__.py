@@ -16,6 +16,7 @@ from .pdftext import PdfTextExtension
 from .recurring import RecurringExtension
 from .semantic import SemanticExtension
 from .templates import TemplatesExtension
+from .token_lifetime import apply_access_token_ttl
 
 
 def default_extensions() -> list:
@@ -41,6 +42,7 @@ def default_extensions() -> list:
 
 def main() -> None:
     # For a subset, write your own entry point and pass only the extensions you want.
+    apply_access_token_ttl()
     serve(default_extensions())
 
 
