@@ -40,38 +40,28 @@ def _env_ports(name: str, default: set[int]) -> set[int]:
     return ports or set(default)
 
 
-# media_type -> allowed file extensions. Mirrors the host's binary allowlist shape so the
-# same media types that can be written can also be imported. Override with a JSON object.
-DEFAULT_ALLOWED_MEDIA_TYPES: dict[str, set[str]] = {
-    "image/png": {".png"},
-    "image/jpeg": {".jpg", ".jpeg"},
-    "image/webp": {".webp"},
-    "image/gif": {".gif"},
-    "image/svg+xml": {".svg"},
-    "application/pdf": {".pdf"},
-}
+def allowed_media_types() -> dict[str, set[str]]:
+    """media_type -> file extensions that may be imported.
 
+    What the host lets a client write or upload may also be imported, so
+    VAULT_EXTRA_BINARY_MEDIA_TYPES_JSON covers both. VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON
+    replaces that list for imports alone; unusable JSON leaves the host's list in force.
+    """
+    from obsidian_vault_mcp.tools.write import allowed_binary_media_types
 
-def _allowed_media_types() -> dict[str, set[str]]:
     raw = os.environ.get("VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON", "").strip()
-    if not raw:
-        return {mt: set(exts) for mt, exts in DEFAULT_ALLOWED_MEDIA_TYPES.items()}
     try:
-        payload = json.loads(raw)
+        payload = json.loads(raw) if raw else {}
     except ValueError:
-        return {mt: set(exts) for mt, exts in DEFAULT_ALLOWED_MEDIA_TYPES.items()}
-    merged: dict[str, set[str]] = {}
-    for media_type, extensions in payload.items():
+        payload = {}
+    own: dict[str, set[str]] = {}
+    for media_type, extensions in (payload.items() if isinstance(payload, dict) else ()):
         if not isinstance(media_type, str) or not isinstance(extensions, list):
             continue
-        cleaned = {
-            ("." + e.lstrip(".")).lower()
-            for e in extensions
-            if isinstance(e, str) and e.strip()
-        }
+        cleaned = {("." + e.lstrip(".")).lower() for e in extensions if isinstance(e, str) and e.strip()}
         if cleaned:
-            merged[media_type.strip().lower()] = cleaned
-    return merged or {mt: set(exts) for mt, exts in DEFAULT_ALLOWED_MEDIA_TYPES.items()}
+            own[media_type.strip().lower()] = cleaned
+    return own or allowed_binary_media_types()
 
 
 # URL import.
@@ -90,10 +80,6 @@ def _allowed_file_roots() -> list[str]:
     if not raw:
         return []
     return [p.strip() for p in raw.split(os.pathsep) if p.strip()]
-
-
-def allowed_media_types() -> dict[str, set[str]]:
-    return _allowed_media_types()
 
 
 def allowed_file_roots() -> list[str]:

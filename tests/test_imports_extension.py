@@ -241,3 +241,56 @@ def test_file_import_writes_and_blocks_outside_root(vault, tmp_path, monkeypatch
     outside.write_bytes(b"NOPE")
     res2 = json.loads(tools.vault_import_file("b.png", str(outside), "image/png"))
     assert "outside" in res2["error"]
+
+
+# --- which file types may be imported -------------------------------------------------------
+
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+@pytest.fixture
+def import_file(tmp_path, monkeypatch):
+    vault, source = tmp_path / "vault", tmp_path / "quelle"
+    vault.mkdir()
+    source.mkdir()
+    monkeypatch.setattr(host_config, "VAULT_PATH", vault)
+    monkeypatch.setenv("VAULT_IMPORT_FILE_ALLOWED_ROOTS", str(source))
+    monkeypatch.delenv("VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON", raising=False)
+    server = FastMCP("imports")
+    ImportExtension().register_tools(server)
+
+    def run(name, media_type):
+        import asyncio
+
+        (source / name).write_bytes(b"inhalt")
+        result = asyncio.run(server.call_tool(
+            "vault_import_file", {"path": name, "source_path": str(source / name), "media_type": media_type}))
+        result = result[0] if isinstance(result, tuple) else result
+        return "error" not in json.loads(result[0].text) and (vault / name).read_bytes() == b"inhalt"
+
+    return run
+
+
+def test_what_may_be_uploaded_may_be_imported(import_file, monkeypatch):
+    """An operator who allows .docx for uploads got "Unsupported media_type" from an import."""
+    assert import_file("a.docx", DOCX) is False
+    monkeypatch.setattr(host_config, "EXTRA_BINARY_MEDIA_TYPES", {DOCX: {".docx"}})
+    assert import_file("a.docx", DOCX) is True
+    assert import_file("a.pdf", "application/pdf") is True
+
+
+def test_svg_is_refused_as_by_the_host(import_file):
+    assert import_file("a.svg", "image/svg+xml") is False
+
+
+def test_an_own_list_replaces_the_hosts(import_file, monkeypatch):
+    monkeypatch.setenv("VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON", '{"text/csv": ["csv"]}')
+    assert import_file("a.csv", "text/csv") is True
+    assert import_file("a.pdf", "application/pdf") is False
+
+
+@pytest.mark.parametrize("raw", ["kein json", "[1]", "null", "{}", '{"text/csv": "csv"}', '{"text/csv": []}'])
+def test_an_unusable_list_leaves_the_hosts_in_force(import_file, monkeypatch, raw):
+    monkeypatch.setenv("VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON", raw)
+    assert import_file("a.pdf", "application/pdf") is True
+    assert import_file("a.csv", "text/csv") is False

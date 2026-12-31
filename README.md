@@ -261,7 +261,7 @@ applies it; your own entry point calls `apply_access_token_ttl()` from
 | `VAULT_IMPORT_URL_MAX_REDIRECTS` | `5` | Max redirect hops; each hop is re-validated and re-pinned. |
 | `VAULT_IMPORT_URL_ALLOWED_PORTS` | `80,443` | Comma-separated allowed ports for URL targets. |
 | `VAULT_IMPORT_MAX_BYTES` | `10485760` | Hard size cap (bytes) for URL and file import. |
-| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(images + PDF)_ | JSON `{media_type: [".ext"]}` overriding the default allowlist. |
+| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(the host's list)_ | JSON `{media_type: [".ext"]}` used for imports instead of the host's binary allowlist (images, PDF and `VAULT_EXTRA_BINARY_MEDIA_TYPES_JSON`). |
 | `VAULT_IMPORT_FILE_ALLOWED_ROOTS` | _(empty)_ | OS-pathsep list of roots `vault_import_file` may read from. Empty disables it. |
 
 ### OCR

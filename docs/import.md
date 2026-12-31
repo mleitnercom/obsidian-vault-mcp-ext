@@ -188,11 +188,12 @@ Covered by `test_public_ips_pass` / `test_non_public_ips_rejected`.
 | `VAULT_IMPORT_URL_MAX_REDIRECTS` | `5` | Max redirect hops; each hop re-validated and re-pinned. |
 | `VAULT_IMPORT_URL_ALLOWED_PORTS` | `80,443` | Comma-separated allowed ports. |
 | `VAULT_IMPORT_MAX_BYTES` | `10485760` | Hard size cap (bytes) for URL and file import. |
-| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(images + PDF)_ | JSON `{media_type: [".ext"]}` overriding the default allowlist. |
+| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(the host's list)_ | JSON `{media_type: [".ext"]}` used for imports instead of the host's list. |
 | `VAULT_IMPORT_FILE_ALLOWED_ROOTS` | _(empty)_ | OS-pathsep list of roots `vault_import_file` may read from. Empty disables it. |
 
-Default media allowlist: `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/svg+xml`,
-`application/pdf`.
+Default media allowlist: whatever the host accepts for `vault_write_binary` and signed uploads,
+that is `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf` and the types in
+`VAULT_EXTRA_BINARY_MEDIA_TYPES_JSON`. SVG is not among them: it can carry a script.
 
 ---
 
