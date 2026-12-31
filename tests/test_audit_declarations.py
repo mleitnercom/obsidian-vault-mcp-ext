@@ -33,7 +33,7 @@ def mcp():
 
 def test_every_tool_is_declared_with_the_kind_its_annotation_says(mcp):
     tools = asyncio.run(mcp.list_tools())
-    assert len(tools) == 17, [t.name for t in tools]
+    assert len(tools) == 20, [t.name for t in tools]
     wrong = {}
     for tool in tools:
         expected = "read" if tool.annotations and tool.annotations.readOnlyHint else "mutation"

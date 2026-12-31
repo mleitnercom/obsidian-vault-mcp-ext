@@ -362,3 +362,71 @@ def test_multiyear_cadence_biennial(vault):
     r29 = json.loads(recurring.recurring_materialize(template_id="mm", as_of="2029-05-01"))
     assert len(r29["created"]) == 1
     assert "2029" in r29["created"][0]["period"]
+
+
+def test_a_run_changes_only_last_run_in_the_template(vault):
+    """The template is the user's file: it used to come back sorted, without comments and
+    with `12:30` turned into 750."""
+    template = vault / "templates" / "weekly.md"
+    head = (
+        "---\n"
+        "type: recurring-template\n"
+        "id: weekly-review\n"
+        "title: Weekly Review # bleibt\n"
+        "recurrence_anchor_mode: relative\n"
+        "recurrence_interval: 7d\n"
+        "zeit: 12:30\n"
+        "target_folder: tasks\n"
+    )
+    template.write_text(head + "---\n\n    Weekly.\n\n", encoding="utf-8")
+
+    result = json.loads(recurring.recurring_materialize(template_id="weekly-review", as_of="2026-08-01"))
+
+    assert len(result["created"]) == 1 and result["errors"] == [], result
+    assert template.read_text(encoding="utf-8") == head + "last_run: '2026-08-01'\n---\n\n    Weekly.\n\n"
+    created = (vault / result["created"][0]["path"]).read_text(encoding="utf-8")
+    assert created.splitlines()[1].startswith("id: "), "identity first, not sorted by name"
+
+
+RELATIVE = (
+    "---\ntype: recurring-template\nid: bett\ntitle: Bettwäsche\nrecurrence_anchor_mode: relative\n"
+    "recurrence_interval: 28d\nlast_run: {last_run}\ntarget_folder: tasks\n---\n"
+)
+
+
+def _put_instance(path, period, status, closed=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"---\nrecurrence_template: bett\nrecurrence_period: {period}\nstatus: {status}\n{closed}---\n", encoding="utf-8")
+
+
+def test_a_closed_instance_counts_wherever_it_was_archived(vault):
+    """Closing a task moves it out of the target folder. Looking only there, the run took
+    last_run for the last completion and created a second task beside the open one."""
+    (vault / "templates" / "bett.md").write_text(RELATIVE.format(last_run="2026-10-03"), encoding="utf-8")
+    _put_instance(vault / "archiv/_done/2026-09/a.md", "2026-07-26", "done", "closed: 2026-09-05\n")
+    _put_instance(vault / "tasks/offen.md", "2026-10-03", "next")
+
+    result = json.loads(recurring.recurring_materialize(template_id="bett", as_of="2026-12-31"))
+
+    assert result["created"] == [], result
+    assert result["skipped"] == [{"template_id": "bett", "period": "2026-10-03", "reason": "already_exists",
+                                  "existing_path": "tasks/offen.md"}]
+
+
+def test_the_next_relative_period_starts_at_the_archived_completion(vault):
+    (vault / "templates" / "bett.md").write_text(RELATIVE.format(last_run="2026-09-13"), encoding="utf-8")
+    _put_instance(vault / "archiv/_done/a.md", "2026-09-13", "done", "closed: 2026-09-20\n")
+
+    result = json.loads(recurring.recurring_materialize(template_id="bett", as_of="2026-12-31"))
+
+    assert [item["period"] for item in result["created"]] == ["2026-10-18"], result
+
+
+def test_the_trash_does_not_count(vault):
+    (vault / "templates" / "bett.md").write_text(RELATIVE.format(last_run="2026-09-13"), encoding="utf-8")
+    _put_instance(vault / ".trash/a.md", "2026-10-11", "done", "closed: 2026-12-01\n")
+
+    result = json.loads(recurring.recurring_materialize(template_id="bett", as_of="2026-12-31"))
+
+    assert [item["period"] for item in result["created"]] == ["2026-10-11"], result

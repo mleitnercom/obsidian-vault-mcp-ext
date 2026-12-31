@@ -66,7 +66,7 @@ python run_vault.py
 
 ## Extensions
 
-All nine are shipped and tested (the semantic full reindex + search round trip is
+All eleven are shipped and tested (the semantic full reindex + search round trip is
 verified on Python 3.12 with the `[semantic]` extra installed).
 
 - **TemplatesExtension** — `{{token}}` rendering (not full Templater; `<% %>` is rejected)
@@ -131,6 +131,25 @@ verified on Python 3.12 with the `[semantic]` extra installed).
   `vault_edit`, so every upstream protection applies) and `vault_tree`. Same result fields
   as the fork.
 
+- **ForkSemanticsExtension** - replaces three host tools with the fork's version of the same
+  name, because a call written for the fork is answered differently by the host without an
+  error. `vault_search_frontmatter` gets `filters`, `offset`, `fields`, `total_matches` and the
+  match types `lte`, `gte`, `lt`, `gt`, `in`, `list_contains`, `list_any`, `list_all` (the host
+  drops the unknown arguments, so a filtered search returns unfiltered notes). `vault_append`
+  adds the text on a new line and nothing else, and creates a missing file only with
+  `create_if_missing` (the host inserts a blank line, which breaks a CSV, and always creates).
+  The host's `separator` and `create_dirs` arguments are gone while it is loaded.
+  `vault_batch_frontmatter_update` sets the given fields and keeps the other fields, comments,
+  key order and the body; the host rewrites the note, which sorts the fields, drops comments
+  and turns values such as `12:30` or `01234` into numbers (upstream PR #130 proposes a fix).
+  A note that already has the values is not written and comes back with `unchanged`.
+
+- **FreshIndexExtension** - a note is findable with `vault_search_frontmatter` as soon as the
+  tool that wrote it returns, instead of about five seconds later. It listens to the host's
+  write events and re-reads the files they name, folders included. No tool, no setting. The
+  host has no public method for this, so it uses private members of `FrontmatterIndex` and
+  stops the start with a clear message on a host that no longer has them.
+
 - **CreateNoteExtension** - `vault_create_note`: add a Markdown note, never replace one,
   also under concurrent calls. Works unconfigured, as in the fork since v0.15.0; the
   `VAULT_CREATE_NOTE_*` variables optionally narrow it.
@@ -151,7 +170,7 @@ Every extension tool is declared to the host's audit log with
   and Dataview reads) go through the host's `run_audited` and are recorded only with
   `VAULT_AUDIT_LOG_INCLUDE_READS` on, exactly like `vault_read`.
 
-The operation name in the audit record is the tool's name. Uses only public host API.
+The operation name in the audit record is the tool's name. Auditing uses only public host API.
 
 ### Hardlinks
 
@@ -165,7 +184,7 @@ against both host states. Legitimate in-vault hardlinks are unsupported as a con
 
 ### Command line
 
-- `vault-mcp-ext` - the server with all nine extensions.
+- `vault-mcp-ext` - the server with all eleven extensions.
 - `vault-mcp-ext-semantic reindex --mode full|incremental`, `status` and `verify` - the
   nightly semantic rebuild for a systemd timer, and an integrity check of its result; exits
   non-zero when the rebuild or the check failed.
@@ -242,7 +261,7 @@ applies it; your own entry point calls `apply_access_token_ttl()` from
 | `VAULT_IMPORT_URL_MAX_REDIRECTS` | `5` | Max redirect hops; each hop is re-validated and re-pinned. |
 | `VAULT_IMPORT_URL_ALLOWED_PORTS` | `80,443` | Comma-separated allowed ports for URL targets. |
 | `VAULT_IMPORT_MAX_BYTES` | `10485760` | Hard size cap (bytes) for URL and file import. |
-| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(images + PDF)_ | JSON `{media_type: [".ext"]}` overriding the default allowlist. |
+| `VAULT_IMPORT_ALLOWED_MEDIA_TYPES_JSON` | _(the host's list)_ | JSON `{media_type: [".ext"]}` used for imports instead of the host's binary allowlist (images, PDF and `VAULT_EXTRA_BINARY_MEDIA_TYPES_JSON`). |
 | `VAULT_IMPORT_FILE_ALLOWED_ROOTS` | _(empty)_ | OS-pathsep list of roots `vault_import_file` may read from. Empty disables it. |
 
 ### OCR
@@ -259,6 +278,13 @@ applies it; your own entry point calls `apply_access_token_ttl()` from
 | `VAULT_OCR_CACHE_ENTRIES` | `256` | In-memory results keyed by path, size and mtime; `0` disables. |
 | `VAULT_OCR_SIDECAR_ENABLED` | `true` | Persist OCR text as `<file>.ocr.txt` and reuse it. |
 | `VAULT_OCR_SIDECAR_SUFFIX` | `.ocr.txt` | Sidecar suffix; keep the default to reuse fork-era sidecars. |
+
+### Fork semantics
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VAULT_MAX_FRONTMATTER_SEARCH_RESULTS` | `500` | Largest `max_results` a `vault_search_frontmatter` call may ask for. |
+| `VAULT_MAX_FRONTMATTER_RESPONSE_BYTES` | `200000` | A page ends early beyond this size and says so (`truncated_by_response_size`, `next_offset`). |
 
 ### Create note
 

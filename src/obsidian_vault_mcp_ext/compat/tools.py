@@ -86,7 +86,10 @@ def vault_str_replace(path: str, old_string: str, new_string: str = "", replace_
 
 def vault_patch(path: str, old_text: str, new_text: str = "") -> str:
     """Replace one unique exact occurrence of old_text."""
-    return dumps(_replace("vault_patch", path, old_text, new_text, False))
+    result = _replace("vault_patch", path, old_text, new_text, False)
+    if "error" not in result:
+        result["patched"] = True  # what the fork called it here; vault_str_replace says "replaced"
+    return dumps(result)
 
 
 def vault_batch_replace(updates: list[dict]) -> str:
