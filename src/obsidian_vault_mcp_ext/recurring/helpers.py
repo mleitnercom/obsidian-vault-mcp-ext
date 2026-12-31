@@ -5,9 +5,9 @@ The anchor / interval logic (``parse_interval``, ``compute_relative_period``,
 verbatim from the fork's tools/recurring.py: it is pure, has no vault or
 filesystem dependency, and is unit-testable without time mocking.
 
-New instances are read and written with the ``frontmatter`` library (PyYAML under
-the hood). An existing template is changed with ``_frontmatter.set_fields``, which
-leaves everything but the given field as the user wrote it. ISO date values are
+Notes are read with the ``frontmatter`` library (PyYAML under the hood) and written
+with ``_frontmatter.set_fields``, which leaves everything but the given fields of an
+existing template as the user wrote it. ISO date values are
 stored as strings, so the ``(recurrence_template, recurrence_period)`` pair
 round-trips as strings -- exactly what the disk-based idempotency lookup needs.
 """
@@ -21,6 +21,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterator
 
 import frontmatter
+
+from .._frontmatter import set_fields
 
 # --------------------------------------------------------------------------
 # Pure anchor / interval logic (ported verbatim from the fork)
@@ -262,9 +264,6 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
 
 
 def dump_frontmatter(metadata: dict[str, Any], body: str) -> str:
-    """Serialize (metadata, body) back to markdown using the frontmatter library."""
-    post = frontmatter.Post(body, **metadata)
-    text = frontmatter.dumps(post, sort_keys=False)
-    if not text.endswith("\n"):
-        text += "\n"
-    return text
+    """A new note: the fields in the order given, a blank line, the body."""
+    text = f"{set_fields('', metadata) or ''}\n{body}"
+    return text if text.endswith("\n") else text + "\n"

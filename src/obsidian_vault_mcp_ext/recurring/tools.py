@@ -21,8 +21,8 @@ Port adaptations vs the fork's tools/recurring.py
   contract).
 - KEY ADAPTATION -- idempotency lookup: the fork queried the host's in-memory
   frontmatter index for ``(recurrence_template, recurrence_period)``. Upstream does
-  not expose that query, so we enumerate the configured instance folder on disk,
-  read each instance file's frontmatter with the ``frontmatter`` library, and build
+  not expose that query, so we look through the vault's notes on disk, read each
+  instance file's frontmatter with the ``frontmatter`` library, and build
   the set of already-materialized ``(template, period)`` pairs that way. The same
   on-disk scan also supplies the relative-mode "last done" lookup.
 """
@@ -30,11 +30,13 @@ Port adaptations vs the fork's tools/recurring.py
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from obsidian_vault_mcp import config as host_config
 from obsidian_vault_mcp.serialization import dumps as vault_json_dumps
 from obsidian_vault_mcp.vault import read_file, resolve_vault_path, write_file_atomic
 
@@ -322,7 +324,7 @@ def _build_instance_body(
         )
 
     master = PurePosixPath(template_path).stem if template_path else template_id
-    # The frontmatter library inserts a blank line after the closing "---", so the
+    # dump_frontmatter puts a blank line after the closing "---", so the
     # body starts at the H1 title, per the Tasks-Schema v0.8 body convention.
     lines = [
         f"# {instance_title}",
@@ -435,22 +437,33 @@ def _build_instance_content(
 # Disk-based idempotency / last-done lookup
 #
 # Replaces the fork's in-memory frontmatter-index query, which upstream does
-# not expose. We enumerate the instance folder on disk, read each instance
-# file's frontmatter, and index existing (template, period) pairs.
+# not expose. Like the index, this covers the whole vault: a closed instance is
+# usually moved to an archive folder, and an instance missed there would be
+# created again or start the next relative period from the wrong date.
 # --------------------------------------------------------------------------
 
 
-def _scan_instances(folder: str) -> list[tuple[str, dict[str, Any]]]:
-    """Read every markdown file under *folder* and return (rel_path, frontmatter)."""
+def _scan_instances() -> list[tuple[str, dict[str, Any]]]:
+    """(rel_path, frontmatter) of every note in the vault that names its template."""
+    root = _vault_root()
     instances: list[tuple[str, dict[str, Any]]] = []
-    for rel_path in _list_markdown_paths(folder):
-        parsed = _read_template(rel_path)
-        if parsed is None:
-            continue
-        meta, _body = parsed
-        if not meta:
-            continue
-        instances.append((rel_path, meta))
+    for directory, subdirs, files in os.walk(root):
+        subdirs[:] = sorted(d for d in subdirs if not d.startswith(".") and d not in host_config.EXCLUDED_DIRS)
+        for name in sorted(files):
+            path = Path(directory, name)
+            if not name.endswith(".md") or path.is_symlink() or has_extra_hard_links(path):
+                continue
+            try:
+                # Parsing YAML is the slow part, and few notes are instances.
+                if b"recurrence_template" not in path.read_bytes():
+                    continue
+            except OSError as exc:
+                logger.warning("Could not read note %s: %s", path, exc)
+                continue
+            rel_path = path.relative_to(root).as_posix()
+            parsed = _read_template(rel_path)
+            if parsed and parsed[0].get("recurrence_template") is not None:
+                instances.append((rel_path, parsed[0]))
     return instances
 
 
@@ -463,7 +476,7 @@ def _build_period_index(instances: list[tuple[str, dict[str, Any]]]) -> dict[tup
         if tmpl is None or period is None:
             continue
         key = (str(tmpl), str(period))
-        # First write wins; deterministic because _list_markdown_paths sorts.
+        # First write wins; deterministic because _scan_instances sorts.
         index.setdefault(key, rel_path)
     return index
 
@@ -961,15 +974,8 @@ def recurring_materialize(
     catchup = config.VAULT_RECURRING_CATCHUP_MODE
     template_paths = _list_markdown_paths(folder)
 
-    # Disk-based idempotency: scan the instance folder of every template once,
-    # de-duplicated, and index existing (template, period) pairs. Templates
-    # share the folder scan when their instance dirs coincide.
-    instance_cache: dict[str, list[tuple[str, dict[str, Any]]]] = {}
-
-    def instances_for(instance_folder: str) -> list[tuple[str, dict[str, Any]]]:
-        if instance_folder not in instance_cache:
-            instance_cache[instance_folder] = _scan_instances(instance_folder)
-        return instance_cache[instance_folder]
+    # Disk-based idempotency: one look through the vault per run.
+    instances = _scan_instances()
 
     aggregate_created: list[dict[str, Any]] = []
     aggregate_skipped: list[dict[str, Any]] = []
@@ -993,8 +999,6 @@ def recurring_materialize(
         matched_filter = True
         checked += 1
 
-        instance_folder = _instance_dir_for(meta, path)
-        instances = instances_for(instance_folder)
         period_index = _build_period_index(instances)
 
         result = _process_template(
@@ -1007,8 +1011,7 @@ def recurring_materialize(
             period_index=period_index,
             instances=instances,
         )
-        # Reflect newly-created instances into the shared cache so a later
-        # template targeting the same folder sees them within this run.
+        # A later template with the same id must see what this one created.
         for item in result["created"]:
             if not dry_run and "size" in item:
                 instances.append(
