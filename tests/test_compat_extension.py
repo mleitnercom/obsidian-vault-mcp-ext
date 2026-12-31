@@ -96,14 +96,14 @@ def test_str_replace_near_miss_comes_through(vault, mcp):
 def test_patch_replaces_one_unique_occurrence(vault, mcp):
     result = call(mcp, "vault_patch", {"path": "note.md", "old_text": "steht hier", "new_text": "stand hier"})
 
-    assert result["changed"] is True, result
+    assert result["changed"] is True and result["patched"] is True, result
     assert "stand hier" in (vault / "note.md").read_text(encoding="utf-8")
 
 
 def test_patch_refuses_a_repeated_match(vault, mcp):
     result = call(mcp, "vault_patch", {"path": "note.md", "old_text": "Zaehlerstand", "new_text": "x"})
 
-    assert "error" in result, result
+    assert "error" in result and "patched" not in result, result
 
 
 # --- vault_batch_replace ------------------------------------------------------------------

@@ -77,10 +77,10 @@ def test_the_server_process_imports_the_code_under_test(tmp_path):
 
 
 @contextmanager
-def live_package(tmp_path, vault, extra_env):
+def live_package(tmp_path, vault, extra_env, module="obsidian_vault_mcp_ext"):
     port = _free_port()
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(exist_ok=True)
     env = child_env(home, {})
     env.update({
         "VAULT_PATH": str(vault), "VAULT_MCP_TOKEN": TOKEN, "VAULT_MCP_HOST": "127.0.0.1",
@@ -89,7 +89,7 @@ def live_package(tmp_path, vault, extra_env):
     })
     log_path = tmp_path / "server.log"
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "obsidian_vault_mcp_ext"], env=env, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([sys.executable, "-m", module], env=env, stdout=log, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
     try:
         deadline = time.time() + 90

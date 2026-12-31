@@ -11,7 +11,7 @@ The classes are exposed lazily so that importing or using one extension never im
 sibling (and never pulls a sibling's optional dependencies).
 """
 
-__all__ = ["TemplatesExtension", "SemanticExtension", "RecurringExtension", "ImportExtension", "MaintenanceExtension", "OcrExtension", "CompatExtension", "CreateNoteExtension", "PdfTextExtension"]
+__all__ = ["TemplatesExtension", "SemanticExtension", "RecurringExtension", "ImportExtension", "MaintenanceExtension", "OcrExtension", "CompatExtension", "CreateNoteExtension", "PdfTextExtension", "ForkSemanticsExtension", "FreshIndexExtension"]
 
 
 def __getattr__(name: str):
@@ -39,6 +39,12 @@ def __getattr__(name: str):
     if name == "PdfTextExtension":
         from .pdftext import PdfTextExtension
         return PdfTextExtension
+    if name == "ForkSemanticsExtension":
+        from .forksemantics import ForkSemanticsExtension
+        return ForkSemanticsExtension
+    if name == "FreshIndexExtension":
+        from .freshindex import FreshIndexExtension
+        return FreshIndexExtension
     if name == "OcrExtension":
         from .ocr import OcrExtension
         return OcrExtension
